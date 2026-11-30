@@ -20,7 +20,8 @@ mkdir -p "$LOG_DIR"
 
 step() {
     local name="$1"; shift
-    local log="$LOG_DIR/$(echo "$name" | tr ' /' '__').log"
+    local log
+    log="$LOG_DIR/$(echo "$name" | tr ' /' '__').log"
     printf '%-40s' "$name"
     local start=$SECONDS
     if "$@" > "$log" 2>&1; then
@@ -76,12 +77,18 @@ if [ $FULL -eq 1 ]; then
     done
     # put SITL back so the autotests use it
     step "reconfigure sitl"      ./waf configure --board sitl
-    step "speed limiter autotests" bash -c \
-        "cd Tools/autotest && python3 autotest.py --no-clean \$(python3 -c \"
+    # only where the branch has them; with no test names autotest.py would run its whole default list
+    speed_tests="$(python3 -c "
 import re
-s = open('arducopter.py').read()
+s = open('Tools/autotest/arducopter.py').read()
 print(' '.join('test.Copter.' + n for n in sorted(set(re.findall(r'def (SpeedLimit\w+)\(self', s)))))
-\")"
+")"
+    if [ -n "$speed_tests" ]; then
+        # shellcheck disable=SC2086
+        step "speed limiter autotests" bash -c "cd Tools/autotest && python3 autotest.py --no-clean $speed_tests"
+    else
+        echo "speed limiter autotests                 none on this branch, skipped"
+    fi
     step "airframe flights"        Tools/scripts/ma_airframe_tests.sh
 fi
 

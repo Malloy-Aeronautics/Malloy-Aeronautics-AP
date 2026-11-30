@@ -8,7 +8,7 @@
 # Run from the repo root on Ubuntu, after a SITL build (./waf configure --board sitl && ./waf copter).
 
 set -uo pipefail
-cd "$(git rev-parse --show-toplevel)"
+cd "$(git rev-parse --show-toplevel)" || exit 1
 
 LOG_DIR="${TMPDIR:-/tmp}/ma_local_ci"
 mkdir -p "$LOG_DIR"
