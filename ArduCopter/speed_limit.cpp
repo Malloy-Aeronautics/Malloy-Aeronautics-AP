@@ -87,7 +87,7 @@ void Copter::speed_limit_notify(bool trigger, AC_SpeedLimit::Notice notice, floa
                         (double)ground_speed, (double)limit);
         break;
     case AC_SpeedLimit::Notice::WARN:
-        gcs().send_text(MAV_SEVERITY_WARNING, "Speed warning: %.2f m/s, limit %.2f",
+        gcs().send_text(MAV_SEVERITY_ALERT, "Speed warning: %.2f m/s, limit %.2f",
                         (double)ground_speed, (double)limit);
         break;
     case AC_SpeedLimit::Notice::GPS_BACK: {
