@@ -158,7 +158,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{github.workflow}}-${{ github.ref }}
+  # keyed on the branch, so a push and the pull request it updates share one run: the second to
+  # start cancels the first instead of the same tests running twice
+  group: ci-${{github.workflow}}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
