@@ -48,10 +48,18 @@ python3 -c 'import sys; sys.exit(sys.version_info >= (3, 11))' || {
     exit 1
 }
 
+# A SITL binary from another machine (one was committed to the repo at one point) only runs where
+# the system libraries match, and waf won't relink it while its inputs are unchanged. Relinking is
+# quick, so always start from a fresh one.
+fresh_sitl_build() {
+    rm -f build/sitl/bin/arducopter
+    ./waf copter
+}
+
 if [ "${1:-}" = "--airframes" ]; then
     # just fly the airframes, e.g. after changing their parameter files or models
     step "configure sitl"        ./waf configure --board sitl
-    step "build copter sitl"     ./waf copter
+    step "build copter sitl"     fresh_sitl_build
     Tools/scripts/ma_airframe_tests.sh
     exit $?
 fi
@@ -67,7 +75,7 @@ step "param docs"            python3 Tools/autotest/param_metadata/param_parse.p
 step "configure sitl"        ./waf configure --board sitl
 # recompile the C/C++ files this branch touches so their warnings end up in the build log
 git diff --name-only "$(git merge-base "$LINT_BASE" HEAD)" -- '*.cpp' '*.c' | xargs -r touch
-step "build copter sitl"     ./waf copter
+step "build copter sitl"     fresh_sitl_build
 step "compiler warnings"     python3 Tools/scripts/ma_lint.py --base "$LINT_BASE" --build-log "$LOG_DIR/build_copter_sitl.log"
 step "unit tests"            ./waf check
 
@@ -77,6 +85,7 @@ if [ $FULL -eq 1 ]; then
     done
     # put SITL back so the autotests use it
     step "reconfigure sitl"      ./waf configure --board sitl
+    step "build copter sitl"     fresh_sitl_build
     # only where the branch has them; with no test names autotest.py would run its whole default list
     speed_tests="$(python3 -c "
 import re
