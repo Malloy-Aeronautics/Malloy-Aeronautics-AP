@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Before a push, checks whether the local CI has passed on the commits being pushed. If it
 # hasn't, asks whether to run it now, push anyway or cancel, and shows the command to run it.
-# On Ubuntu (or WSL) it runs Tools/scripts/ma_local_ci.sh directly. On Windows (Git Bash) or a
-# Mac it runs the same checks in Docker with Tools/scripts/ma_docker_ci.sh, if Docker is running.
+# On Ubuntu (or inside WSL) it runs Tools/scripts/ma_local_ci.sh directly. From Git Bash on
+# Windows it runs the same checks in WSL Ubuntu (Tools/scripts/ma_wsl_ci.sh) if there's an MA clone
+# set up there, and in Docker (Tools/scripts/ma_docker_ci.sh) if Docker Desktop is running.
 #
 # Turn it on once per clone:    git config core.hooksPath .githooks
 # Answer without being asked:   MA_LOCAL_CI=quick git push    (or full / skip)
-# Use Docker on Ubuntu too:     MA_LOCAL_CI_DOCKER=1 git push
+# Pick where the checks run:    MA_LOCAL_CI_RUNNER=wsl git push    (or docker / native)
 # Skip the hook altogether:     git push --no-verify
 #
-# A run counts once Tools/scripts/ma_local_ci.sh passes on a clean working tree, or
-# ma_docker_ci.sh passes on the commit. Runs in the WSL clone count for pushes from Windows too,
-# as long as that clone is set up as a remote with a plain path (like the "ubuntu" remote).
+# A run counts once ma_local_ci.sh passes on a clean working tree, or ma_wsl_ci.sh or
+# ma_docker_ci.sh passes on the commit. Runs in the Ubuntu clone count for pushes from Windows
+# too, as long as that clone is set up as a remote with a plain path (like the "ubuntu" remote).
 
 root="$(git rev-parse --show-toplevel)" || exit 1
 cd "$root" || exit 1
@@ -58,13 +59,34 @@ on_linux=0
 [ "$(uname -s)" = "Linux" ] && on_linux=1
 head_sha="$(git rev-parse HEAD)"
 
-# where the checks run: here on Ubuntu, otherwise in Docker if it's installed and running
-runner=none
-if [ $on_linux -eq 1 ] && [ "${MA_LOCAL_CI_DOCKER:-0}" != 1 ]; then
-    runner=native
-elif [ -x Tools/scripts/ma_docker_ci.sh ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-    runner=docker
-fi
+# where the checks can run: here on Ubuntu; from Windows in WSL if there's an MA clone set up
+# there, and in Docker if it's running. The first one available is the default.
+wsl_ok() {
+    # the test runs in Ubuntu, so its variables stay unexpanded here
+    # shellcheck disable=SC2016
+    [ -x Tools/scripts/ma_wsl_ci.sh ] && command -v wsl.exe >/dev/null 2>&1 &&
+        wsl.exe -e bash -lc 'test -d "${MA_CI_WORK:-$HOME/ma-ci-work}/.git" ||
+                             test -d "${MA_UBUNTU_CLONE:-$HOME/Malloy-Aeronautics-AP}/.git"' 2>/dev/null
+}
+docker_ok() {
+    [ -x Tools/scripts/ma_docker_ci.sh ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1
+}
+runners=()
+case "${MA_LOCAL_CI_RUNNER:-}" in
+    native) [ $on_linux -eq 1 ] && runners=(native) ;;
+    wsl)    wsl_ok && runners=(wsl) ;;
+    docker) docker_ok && runners=(docker) ;;
+    *)
+        if [ $on_linux -eq 1 ]; then
+            runners=(native)
+        else
+            wsl_ok && runners+=(wsl)
+            docker_ok && runners+=(docker)
+        fi
+        ;;
+esac
+runner="${runners[0]:-none}"
+other="${runners[1]:-none}"
 
 echo
 echo "Local CI hasn't passed on:"
@@ -75,8 +97,9 @@ echo
 echo "To run it yourself (Ubuntu/WSL, repo root, on that commit, Python 3.10 venv active):"
 echo "    Tools/scripts/ma_local_ci.sh           quick: lint, SITL build, unit tests, param docs (~10 min)"
 echo "    Tools/scripts/ma_local_ci.sh --full    adds the board builds and the MA autotests (30+ min)"
-echo "or from Git Bash with Docker Desktop running, on the commit you've checked out:"
-echo "    Tools/scripts/ma_docker_ci.sh          (add --full for the full checks)"
+echo "or from Git Bash, on the commit you've checked out (add --full for the full checks):"
+echo "    Tools/scripts/ma_wsl_ci.sh             in WSL Ubuntu, with an MA clone set up there"
+echo "    Tools/scripts/ma_docker_ci.sh          in Docker, with Docker Desktop running"
 echo
 
 choice="${MA_LOCAL_CI:-}"
@@ -87,19 +110,24 @@ if [ -z "$choice" ]; then
         echo "pre-push: no terminal to ask on, pushing without local CI"
         exit 0
     fi
-    if [ $runner != none ]; then
-        where=""
-        [ $runner = docker ] && where=" in Docker"
-        echo "  q  run the quick checks now$where"
-        echo "  f  run the full checks now$where"
+    if [ "$runner" != none ]; then
+        where() {
+            case "$1" in wsl) echo " in WSL" ;; docker) echo " in Docker" ;; *) echo "" ;; esac
+        }
+        echo "  q  run the quick checks now$(where "$runner")"
+        echo "  f  run the full checks now$(where "$runner")"
+        if [ "$other" != none ]; then
+            echo "  d  run the quick checks now$(where "$other")"
+            echo "  D  run the full checks now$(where "$other")"
+        fi
         echo "  s  push without running them"
         echo "  n  cancel the push"
         printf "Choice [q]: "
         read -r -u 3 answer
         answer="${answer:-q}"
     else
-        echo "This isn't Ubuntu and Docker isn't running, so the checks can't run from here."
-        echo "(Start Docker Desktop to run them in Docker next time.)"
+        echo "This isn't Ubuntu, there's no MA clone in WSL and Docker isn't running, so the checks"
+        echo "can't run from here. (Start Docker Desktop to run them in Docker next time.)"
         echo "  s  push without running them"
         echo "  n  cancel the push (then run them in Ubuntu)"
         printf "Choice [n]: "
@@ -108,8 +136,10 @@ if [ -z "$choice" ]; then
     fi
     exec 3<&-
     case "$answer" in
-        q|Q) choice=quick ;;
-        f|F) choice=full ;;
+        q) choice=quick ;;
+        f) choice=full ;;
+        d) choice=quick; runner="$other" ;;
+        D) choice=full; runner="$other" ;;
         s|S) choice=skip ;;
         *)   choice=cancel ;;
     esac
@@ -123,18 +153,25 @@ case "$choice" in
     quick|full)
         flag=""
         [ "$choice" = "full" ] && flag="--full"
-        if [ $runner = docker ]; then
-            # Docker tests commits, not the working tree, so each one can be tested as it is
+        if [ "$runner" = wsl ] || [ "$runner" = docker ]; then
+            # these test commits, not the working tree, so each one can be tested as it is
             for sha in "${untested[@]}"; do
-                if ! MA_CI_COMMIT="$sha" Tools/scripts/ma_docker_ci.sh $flag; then
-                    echo "pre-push: local CI failed in Docker, push cancelled (fix it, or MA_LOCAL_CI=skip git push)"
+                if ! MA_CI_COMMIT="$sha" "Tools/scripts/ma_${runner}_ci.sh" $flag; then
+                    echo "pre-push: local CI failed in $runner, push cancelled (fix it, or MA_LOCAL_CI=skip git push)"
+                    exit 1
+                fi
+            done
+            # ma_wsl_ci.sh only records a pass if this commit's ma_local_ci.sh does, so check
+            for sha in "${untested[@]}"; do
+                if ! passed "$sha"; then
+                    echo "pre-push: the checks ran but $(git rev-parse --short "$sha") wasn't recorded as passed, push cancelled"
                     exit 1
                 fi
             done
             exit 0
         fi
-        if [ $runner = none ]; then
-            echo "pre-push: the local CI needs Ubuntu (WSL) or Docker, push cancelled"
+        if [ "$runner" = none ]; then
+            echo "pre-push: the local CI needs Ubuntu, WSL or Docker, push cancelled"
             exit 1
         fi
         # the script tests the working tree, so it has to be the commit being pushed

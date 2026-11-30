@@ -11,16 +11,28 @@ From then on `git push` checks whether the local CI has passed on the commits be
 if not offers to run it, push anyway or cancel. `MA_LOCAL_CI=quick|full|skip git push` answers
 without asking; `git push --no-verify` skips the hook.
 
-## Three ways to run it
+## Ways to run it
 
 | Where you are | Command | Notes |
 | --- | --- | --- |
 | Ubuntu or WSL, repo root, Python 3.10 venv active | `Tools/scripts/ma_local_ci.sh` (`--full`) | tests the working tree |
+| Windows Git Bash, with an MA clone set up in WSL | `Tools/scripts/ma_wsl_ci.sh` (`--full`) | runs in WSL Ubuntu without opening it; tests the commit checked out |
 | Windows Git Bash or a Mac, Docker Desktop running | `Tools/scripts/ma_docker_ci.sh` (`--full`) | tests the commit checked out; nothing to install but Docker |
-| Just the airframe flights | add `--airframes` to either | doesn't count as a pass for the hook |
+| Just the airframe flights | add `--airframes` to any of them | doesn't count as a pass for the hook |
 
-The hook picks the first one on Ubuntu and the Docker one elsewhere (`MA_LOCAL_CI_DOCKER=1` uses
-Docker on Ubuntu too). A pass from either is recorded in `.git/ma_local_ci.passed`.
+On Ubuntu the hook runs the checks directly. From Git Bash it uses WSL if there's an MA clone
+there, otherwise Docker, and offers the other one too when both work.
+`MA_LOCAL_CI_RUNNER=native|wsl|docker git push` picks one. A pass from any of them is recorded in
+`.git/ma_local_ci.passed`.
+
+## WSL notes
+
+- `ma_wsl_ci.sh` runs in its own clone, `~/ma-ci-work` in Ubuntu, so your working trees are never
+  touched. It takes objects and submodules from your Ubuntu clone (`~/Malloy-Aeronautics-AP`, or
+  set `MA_UBUNTU_CLONE`) so the first run is quick.
+- Anything the checks need set up first, such as activating the Python 3.10 venv, goes in
+  `~/.ma_ci_env` in Ubuntu; it's sourced before each run.
+- `MA_WSL_DISTRO` picks the WSL distribution if Ubuntu isn't the default.
 
 ## Docker notes
 
