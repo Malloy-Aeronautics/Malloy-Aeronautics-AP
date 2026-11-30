@@ -9298,25 +9298,22 @@ class AutoTestCopter(AutoTest):
         self.disarm_vehicle(force=True)
 
     # ------------------------------------------------------------------------------------------
-    # MA airframes (Tools/autotest/ma_airframes.py): set MA_AIRFRAME to fly on one of them
+    # MA airframes (Tools/autotest/ma_airframes.py): flies each one, or only MA_AIRFRAME if set
     # ------------------------------------------------------------------------------------------
     MA_AIRFRAME_MAX_TILT = 5.0          # deg, hovering in still air
     MA_AIRFRAME_HOVER_TOLERANCE = 0.4   # learned hover throttle within 40% of the model's
 
-    def _ma_airframe_setup(self):
-        '''start SITL on MA_AIRFRAME; returns its name'''
+    def _ma_airframes_to_fly(self):
+        '''MA_AIRFRAME if it's set, otherwise every airframe that has its model'''
         name = os.environ.get("MA_AIRFRAME", "")
-        if name not in ma_airframes.AIRFRAMES:
-            raise NotAchievedException("set MA_AIRFRAME to one of %s" % ", ".join(ma_airframes.AIRFRAMES))
-        if not ma_airframes.ready(name):
-            raise NotAchievedException("%s has no SITL model yet" % name)
-        self.progress("flying on %s" % name)
-        self.customise_SITL_commandline(
-            ["--defaults", ",".join(ma_airframes.defaults(name))],
-            model=ma_airframes.model(name),
-            wipe=True,
-        )
-        return name
+        if name:
+            if name not in ma_airframes.AIRFRAMES:
+                raise NotAchievedException("MA_AIRFRAME must be one of %s" % ", ".join(ma_airframes.AIRFRAMES))
+            return [name]
+        names = [n for n in ma_airframes.AIRFRAMES if ma_airframes.ready(n)]
+        if not names:
+            raise NotAchievedException("no MA airframe has its SITL model yet")
+        return names
 
     def _ma_max_tilt(self, seconds):
         '''largest roll or pitch in degrees over the next seconds of sim time'''
@@ -9328,10 +9325,16 @@ class AutoTestCopter(AutoTest):
                 worst = max(worst, abs(math.degrees(m.roll)), abs(math.degrees(m.pitch)))
         return worst
 
-    def MAAirframeFlight(self):
-        '''take off, hover, fly out 100 m and RTL on MA_AIRFRAME, checking it holds steady and
-        hovers at the throttle its model says'''
-        name = self._ma_airframe_setup()
+    def _ma_airframe_flight(self, name):
+        '''restart SITL on one airframe, then take off, hover, check it and fly out and back'''
+        if not ma_airframes.ready(name):
+            raise NotAchievedException("%s has no SITL model yet" % name)
+        self.progress("flying on %s" % name)
+        self.customise_SITL_commandline(
+            ["--defaults", ",".join(ma_airframes.defaults(name))],
+            model=ma_airframes.model(name),
+            wipe=True,
+        )
         expected_hover = ma_airframes.model_data(name)["hoverThrOut"]
 
         self.takeoff(20, mode="GUIDED")
@@ -9351,6 +9354,20 @@ class AutoTestCopter(AutoTest):
         self.change_mode("GUIDED")
         self.fly_guided_move_local(100, 0, 20)
         self.do_RTL()
+
+    def MAAirframeFlight(self):
+        '''take off, hover, fly out 100 m and RTL on each MA airframe (or only MA_AIRFRAME if set),
+        checking it holds steady and hovers at the throttle its model says'''
+        failed = []
+        for name in self._ma_airframes_to_fly():
+            try:
+                self._ma_airframe_flight(name)
+            except Exception as e:
+                # carry on with the others; the next one restarts SITL from scratch anyway
+                self.print_exception_caught(e)
+                failed.append("%s: %s" % (name, e))
+        if failed:
+            raise NotAchievedException("; ".join(failed))
 
     def tests1a(self):
         '''return list of all tests'''
