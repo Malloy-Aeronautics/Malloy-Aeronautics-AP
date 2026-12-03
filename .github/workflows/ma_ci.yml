@@ -1,18 +1,22 @@
 name: MA CI
 
-# All the MA checks in one workflow: lint, SITL build and unit tests, the flight controller
-# builds, and the speed limiter autotests on the T150 with their evidence report. Runs on pull
-# requests into a release branch and on pushes to feature and release branches; a push to a
-# branch that has an open pull request leaves it to the pull request run. ci-passed waits for
-# all of them.
+# All the MA checks in one workflow, replacing ma_lint.yml and ma_board_builds.yml.
+# Runs once per change: on a pull request into MA-4.3.0.X or a release branch, on pushes to
+# those branches, and on pushes to feature branches that have no open pull request yet.
+# Lint runs first, then the SITL build with unit tests, the board builds, and the speed limiter
+# autotests on the T150 with their evidence report. ci-passed waits for all of them and is the
+# one check to require in the branch rules.
 
 on:
   push:
     branches:
+      - 'feature/**'
       - 'release/**'
+      - 'MA-4.3.0.X'
   pull_request:
     branches:
       - 'release/**'
+      - 'MA-4.3.0.X'
   workflow_dispatch:
 
 permissions:
@@ -20,13 +24,13 @@ permissions:
 
 concurrency:
   # one run per PR, or per branch for pushes. A newer push cancels the older run, except on
-  # release branches, where every commit that lands gets its own result.
+  # MA-4.3.0.X and release branches, where every commit that lands gets its own result.
   group: ma-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/release/') }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/heads/release/') && github.ref != 'refs/heads/MA-4.3.0.X' }}
 
 env:
-  # on a PR compare with the branch it targets, otherwise with the current release branch
-  LINT_BASE: origin/${{ github.base_ref || 'release/MA-4.3.0.18' }}
+  # on a PR compare with the branch it targets, otherwise with MA-4.3.0.X
+  LINT_BASE: origin/${{ github.base_ref || 'MA-4.3.0.X' }}
   ACTIONLINT_VERSION: '1.7.7'
 
 jobs:
@@ -51,9 +55,9 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
-          if [ "$EVENT" = "push" ] && [[ "$BRANCH" != release/* ]]; then
+          if [ "$EVENT" = "push" ] && [[ "$BRANCH" != release/* ]] && [ "$BRANCH" != "MA-4.3.0.X" ]; then
             open="$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json number,baseRefName \
-                    --jq '[.[] | select(.baseRefName | startswith("release/"))] | length')"
+                    --jq '[.[] | select((.baseRefName | startswith("release/")) or .baseRefName == "MA-4.3.0.X")] | length')"
             if [ "$open" -gt 0 ]; then
               echo "::notice::$BRANCH has an open pull request, its pull request run tests this commit"
               echo "run=false" >> "$GITHUB_OUTPUT"
@@ -76,8 +80,8 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           BEFORE: ${{ github.event.before }}
         run: |
-          if [ "$EVENT" = "push" ] && [[ "$BRANCH" == release/* ]]; then
-            # what this push added to the release branch. After a force push the old tip is
+          if [ "$EVENT" = "push" ] && { [[ "$BRANCH" == release/* ]] || [ "$BRANCH" = "MA-4.3.0.X" ]; }; then
+            # what this push added to the release branch (or MA-4.3.0.X). After a force push the old tip is
             # gone, and then there's nothing safe to compare with, so build everything.
             if [[ "$BEFORE" =~ ^0*$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
               echo "code=true" >> "$GITHUB_OUTPUT"

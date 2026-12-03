@@ -13,7 +13,7 @@ Checks:
   warnings    compiler warnings that point at changed lines (pass --build-log)
 
 Usage:
-  Tools/scripts/ma_lint.py                                   # compare with the release branch
+  Tools/scripts/ma_lint.py                                   # compare with MA-4.3.0.X
   Tools/scripts/ma_lint.py --base origin/feature/other       # compare with something else
   Tools/scripts/ma_lint.py --build-log build.log             # also check compiler warnings
 
@@ -29,7 +29,7 @@ import shutil
 import subprocess
 import sys
 
-DEFAULT_BASE = "origin/release/MA-4.3.0.17"
+DEFAULT_BASE = "origin/MA-4.3.0.X"
 
 # files we never lint (generated or vendored)
 SKIP_PREFIXES = ("modules/", "build/")
